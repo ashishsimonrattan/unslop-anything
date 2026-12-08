@@ -88,6 +88,12 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     ['<Link href="/docs">Read docs{" "}<span aria-hidden="true">→</span></Link>\n', "Hero.tsx", 1],
     // Character references count by the character they stand for.
     ['<a href="/cafe">&Eacute;&#233; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/greek">&alpha;&beta; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/ru">&Pcy;&ocy; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/pl">&Lstrok;&oacute;d&zdot; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A closing tag inside an attribute value or an expression does not close the link.
+    ['<a href="/docs"><span title="</a>">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/docs">{"</a>"}Read docs <span aria-hidden="true">→</span></a>\n', "Hero.tsx", 1],
   ];
   for (const [src, file, line] of flagged) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
@@ -110,6 +116,8 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     '<a href="/next">&nbsp;<span aria-hidden="true">→</span></a>\n',
     '<a href="/next">&#x20;<span aria-hidden="true">→</span></a>\n',
     '<a href="/next">&#160;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&ensp;&thinsp;&ZeroWidthSpace;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&raquo;&mdash;<span aria-hidden="true">→</span></a>\n',
     // A stray closing tag does not borrow the label of a link that already closed.
     '<a href="/docs">Docs</a>\n<span aria-hidden="true">→</span></a>\n',
   ];

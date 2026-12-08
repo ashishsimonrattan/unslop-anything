@@ -660,15 +660,28 @@ function tagEnd(text, from, onExpression) {
 const HIDDEN_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden)(?=\s|$)/;
 const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
 const CHARACTER_REFERENCE = /&(?:#(\d{1,7})|#[xX]([\da-fA-F]{1,6})|([A-Za-z][A-Za-z\d]*));/y;
-// Named references that stand for a letter: &eacute;, &Ccedil;, &szlig;, &oslash;, ...
-const LETTER_REFERENCE = /^(?:[A-Za-z](?:acute|grave|circ|uml|tilde|ring|cedil|slash|caron)|[A-Za-z]{2}lig|szlig|eth|ETH|thorn|THORN)$/;
+// Named references that stand for a letter: Latin with a diacritic (&eacute;, &Lstrok;),
+// ligatures, Greek (&alpha;), Cyrillic (&Pcy;) and the math alphabets (&Afr;, &Bopf;).
+// Whitespace and symbol references (&nbsp;, &thinsp;, &mdash;, &raquo;) are not letters.
+const LETTER_REFERENCE = new RegExp(
+  `^(?:${[
+    "[A-Za-z](?:acute|grave|circ|uml|tilde|ring|cedil|slash|caron|macr|breve|ogon|dblac|strok)",
+    "[CcEeGgIiZz]dot|[Ll]midot|[A-Za-z]{2}lig|szlig|eth|ETH|thorn|THORN|ENG|eng|kgreen|imath|jmath|inodot|napos|ell",
+    "[Aa]lpha|[Bb]eta|[Gg]amma|[Dd]elta|[Ee]psilon|[Zz]eta|[Ee]ta|[Tt]heta|[Ii]ota|[Kk]appa|[Ll]ambda|[Mm]u|[Nn]u|[Xx]i",
+    "[Oo]micron|[Pp]i|[Rr]ho|[Ss]igma|sigmaf|[Tt]au|[Uu]psilon|[Pp]hi|[Cc]hi|[Pp]si|[Oo]mega|[Gg]ammad|digamma",
+    "thetasym|thetav|vartheta|upsih|piv|varpi|epsiv|varepsilon|straightepsilon|kappav|varkappa|phiv|varphi|straightphi|rhov|varrho|sigmav|varsigma",
+    "[A-Za-z]{1,4}cy",
+    "[A-Za-z](?:fr|scr|opf)",
+  ].join("|")})$`,
+);
 
 // The text of a markup fragment as it shows on screen, at the same offsets: tags,
 // {expressions}, and elements a screen reader alone reads (a sr-only or visually-hidden
 // class token) with everything inside them, become spaces; a character reference keeps
 // a letter only if it stands for one (issue #1027). With a budget, the tag walks are
-// charged to it, and past SCAN_BUDGET the rest of the fragment reads as blank.
-function shownText(html, budget) {
+// charged to it, and past SCAN_BUDGET the rest of the fragment reads as blank. A closing
+// tag that matches no element opened in the fragment is added to `unmatched`, if given.
+function shownText(html, budget, unmatched) {
   let out = "";
   const open = [];
   let hiddenDepth = -1;
@@ -690,6 +703,8 @@ function shownText(html, budget) {
         if (at !== -1) {
           open.length = at;
           if (hiddenDepth > at) hiddenDepth = -1;
+        } else if (unmatched) {
+          unmatched.add(name[1]);
         }
       } else if (name && !/\/\s*>$/.test(tag) && !VOID_TAG.test(name[1])) {
         open.push(name[1]);
@@ -6503,10 +6518,11 @@ const rules = [
         if (end === -1 || end >= span.index) continue;
         const label = code.slice(end + 1, span.index);
         budget.spent += label.length;
-        // A closing tag in between means that element ended before the span.
-        if (new RegExp(`</${m[1]}\\s*>`).test(label)) continue;
-        const at = shownText(label, budget).search(/\p{L}/u);
-        if (at !== -1) hits.push(end + 1 + at);
+        // A closing tag of the same name outside attribute values and expressions means
+        // that element ended before the span.
+        const unmatched = new Set();
+        const at = shownText(label, budget, unmatched).search(/\p{L}/u);
+        if (at !== -1 && !unmatched.has(m[1])) hits.push(end + 1 + at);
       }
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);
       return hits;
