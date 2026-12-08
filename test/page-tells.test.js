@@ -61,6 +61,34 @@ test("template-punctuation flags meta joined by middle dots and arrows glued to 
   assert.deepStrictEqual(linesFor("template-punctuation", '<input type="password" value="••••">\n', "a.html"), []);
 });
 
+test("template-punctuation reads an arrow in its own span at the end of a label (issue #1027)", () => {
+  const flagged = [
+    ['<a href="/docs">Read the docs <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="#" className="text-sm font-semibold">Learn more <span aria-hidden="true">&rarr;</span></a>\n', "Hero.tsx", 1],
+    ['<button type="button">Continue <span aria-hidden="true">→</span></button>\n', "a.html", 1],
+    ['<a href="/docs">Read the docs <span>»</span></a>\n', "a.html", 1],
+    ['<a href="/docs">Open the app<span class="ml-1">↗</span></a>\n', "a.html", 1],
+    ['<Link href="/pricing">See pricing <span aria-hidden="true">→</span></Link>\n', "Hero.tsx", 1],
+    ['<NuxtLink to="/pricing">See pricing <span aria-hidden="true">&rarr;</span></NuxtLink>\n', "Hero.vue", 1],
+    ['<RouterLink to="/pricing">See pricing <span aria-hidden="true">→</span></RouterLink>\n', "Hero.vue", 1],
+    ['<Button onClick={go}>\n  Get started\n  <span aria-hidden="true">→</span>\n</Button>\n', "Hero.tsx", 2],
+  ];
+  for (const [src, file, line] of flagged) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
+  }
+  const quiet = [
+    // An icon-only link has no label to glue the arrow to.
+    '<a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next" aria-label="Next page">\n  <span aria-hidden="true">→</span>\n</a>\n',
+    // A span holding more than the arrow, or an arrow in the middle of a sentence.
+    '<a href="/docs">Docs <span class="badge">New</span></a>\n',
+    "<p>Lisbon <span>→</span> Porto in three hours</p>\n",
+  ];
+  for (const src of quiet) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, "a.html"), [], src);
+  }
+});
+
 test("placeholder-content reads the random avatar services", () => {
   const rulesFor = (src) => scanSource(src, "Team.tsx", { kind: "web" }).map((f) => f.rule);
   assert.deepStrictEqual(rulesFor('<img src="https://avatar.iran.liara.run/public" alt="" />\n'), ["placeholder-content"]);
