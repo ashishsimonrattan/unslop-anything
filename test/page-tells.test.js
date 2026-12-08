@@ -94,6 +94,15 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     // A closing tag inside an attribute value or an expression does not close the link.
     ['<a href="/docs"><span title="</a>">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
     ['<a href="/docs">{"</a>"}Read docs <span aria-hidden="true">→</span></a>\n', "Hero.tsx", 1],
+    // Strings in an expression, a comparison before the link, and JSX in an attribute
+    // expression or a child expression are read as code, not as tags.
+    ['<a href="/docs">Read {"</a>" + suffix}<span aria-hidden="true">→</span></a>\n', "Hero.tsx", 1],
+    ["export default function C() {\n  const small = count<limit;\n  return <a href=\"/docs\">Docs <span aria-hidden=\"true\">→</span></a>;\n}\n", "Hero.tsx", 3],
+    ['<Wrapper content={<a href="/docs">Docs <span aria-hidden="true">→</span></a>} />\n', "Hero.tsx", 1],
+    ["const C = () => (\n  <div>{open && <a href=\"/docs\">Don't wait <span aria-hidden=\"true\">→</span></a>}</div>\n);\n", "Hero.tsx", 2],
+    ["const ids: Array<string> = [];\nconst f = <T,>(x: T) => x;\nexport const C = () => <Link href=\"/x\">See pricing <span aria-hidden=\"true\">→</span></Link>;\n", "Hero.tsx", 3],
+    ['<script>if (a<b && c>d) go();</script>\n<a href="/docs">Read docs <span aria-hidden="true">→</span></a>\n', "a.html", 2],
+    ['<template>\n  <a href="/docs">{{ label }} docs <span aria-hidden="true">→</span></a>\n</template>\n<script setup>\nconst ok = n<max;\n</script>\n', "Hero.vue", 2],
   ];
   for (const [src, file, line] of flagged) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
@@ -130,6 +139,38 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
   // A closing tag with no opener of its own does not borrow an earlier link's label.
   const stray = '<a href="/docs">Docs <span aria-hidden="true">→</span></a>\n<span aria-hidden="true">→</span></a>\n';
   assert.deepStrictEqual(linesFor("template-punctuation", stray, "a.html"), [1]);
+  // In code, tags inside a string or a comment are not markup.
+  for (const src of [
+    "const html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+    "// <a href=\"/docs\">Docs <span>→</span></a>\n",
+    "/* <a href=\"/docs\">Docs <span>→</span></a> */\n",
+    // A generic arrow function's type parameters are not a tag.
+    "const id = <T extends unknown>(x: T) => x;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+  ]) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, "Hero.tsx"), [], src);
+  }
+  // A .ts file holds no JSX: a type assertion or a generic is not a tag either.
+  for (const src of [
+    "const id = <T>(x: T) => x;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+    "const v = <HTMLElement>el;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+  ]) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, "util.ts"), [], src);
+  }
+  // An SVG title or description names the icon; it is not shown as a label.
+  assert.deepStrictEqual(linesFor("template-punctuation", '<a href="/next"><svg><title>Next</title><desc>Next page</desc></svg><span aria-hidden="true">→</span></a>\n', "a.html"), []);
+  // A brace that never closes in a template does not cost the links after it.
+  const unit = '<div><p>Some text {not closed</p><a href="/docs">Learn more <span aria-hidden="true">→</span></a></div>\n';
+  assert.strictEqual(linesFor("template-punctuation", unit.repeat(2000), "a.html").length, 2000);
+  // Template block tags such as {/if} or {{/each}} end where their brace closes.
+  const S = '<span aria-hidden="true">&rarr;</span>';
+  for (const [src, file, lines] of [
+    [`{#if a}\n<p>x</p>\n{/if}\n<a href="/">Read more ${S}</a>\n`, "a.svelte", [4]],
+    [`{#await p}\n<p>..</p>\n{:then v}\n<p>{v}</p>\n{/await}\n<a href="/">Read more ${S}</a>\n`, "a.svelte", [6]],
+    [`{#if a}<b>x</b>{/if}<a href="/x">Learn more ${S}</a>\n`, "a.svelte", [1]],
+    [`{{#each xs}}\n<a href="{{url}}">Read more ${S}</a>\n{{/each}}\n<a href="/">Docs ${S}</a>\n`, "a.hbs", [2, 4]],
+  ]) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, file), lines, src);
+  }
 });
 
 test("placeholder-content reads the random avatar services", () => {

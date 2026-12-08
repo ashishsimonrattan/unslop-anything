@@ -705,6 +705,8 @@ function shownText(html, budget) {
         }
       } else if (name && !/\/\s*>$/.test(tag) && !VOID_TAG.test(name[1])) {
         open.push(name[1]);
+        // An SVG title or description names the icon for a screen reader; it is not drawn.
+        if (hiddenDepth === -1 && /^(?:title|desc)$/.test(name[1])) hiddenDepth = open.length;
         if (hiddenDepth === -1) {
           for (const a of tag.slice(name[0].length, -1).matchAll(TAG_ATTRIBUTE)) {
             if (a[1] !== "class" && a[1] !== "className") continue;
@@ -737,6 +739,181 @@ function shownText(html, budget) {
     }
   }
   return out;
+}
+
+const ARROW_LABEL_TAGS = ["a", "Link", "NuxtLink", "RouterLink", "router-link", "button", "Button"];
+
+// Where a link or button label ends in an arrow alone in its own span, like Tailwind UI's
+// Learn more <span aria-hidden="true">&rarr;</span>: the index of the first letter the
+// label shows, once per such link (issue #1027).
+// One forward pass, with a stack of frames instead of recursion, so deep nesting cannot
+// overflow it. A code frame (a js file, a {expression}) skips strings, comments and
+// regexes, and a "<" there opens JSX only where jsxCanStart allows; a JSX element then
+// gets a markup frame until its own closing tag. In markup, each tag is read with
+// tagEnd, so tag-like text in a quoted attribute value stays part of its tag, a candidate
+// with an unexpected "<" (count<limit) is not a tag, and each attribute expression is
+// walked as code. A .ts file holds no JSX, and in code <T extends ...> is a type
+// parameter, not a tag. openers holds, per name, the ">" of the latest opening tag not
+// yet closed. The walk is charged to SCAN_BUDGET.
+function trailingArrowSpans(code, stack, file, arrow) {
+  const jsx = !/\.[cm]?ts$/i.test(file);
+  const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</(${ARROW_LABEL_TAGS.join("|")})\\s*>`, "uy");
+  const tagName = /<(\/?)([A-Za-z][\w:.-]*)(?=[\s/>])/y;
+  const fragment = /<(\/?)>/y;
+  const markupStop = /[<{]/g;
+  const openers = new Map();
+  const budget = { spent: 0 };
+  const hits = [];
+
+  // The "}" closing the template brace at `i`, or -1, read the way closeIndex reads it.
+  // One scan settles every brace it passes, so the file is read once however many never
+  // close.
+  const braceCloses = new Map();
+  function closes(i) {
+    if (braceCloses.has(i)) return braceCloses.get(i);
+    const open = [];
+    let quote = null;
+    for (let j = i; j < code.length; j++) {
+      const c = code[j];
+      if (quote) {
+        if (c === "\\") j++;
+        else if (c === quote || (c === "\n" && quote !== "`")) quote = null;
+      } else if ((c === '"' || c === "'" || c === "`") && !proseApostrophe(code, j)) quote = c;
+      else if (c === "{") open.push(j);
+      else if (c === "}" && open.length) {
+        braceCloses.set(open.pop(), j);
+        if (!open.length) {
+          budget.spent += j - i;
+          return j;
+        }
+      }
+    }
+    for (const j of open) braceCloses.set(j, -1);
+    budget.spent += code.length - i;
+    return -1;
+  }
+
+  // Reads the tag at `at` in the frames' context; the index after it, or -1 if no tag.
+  function readTag(at, frames, nesting) {
+    const top = frames[frames.length - 1];
+    fragment.lastIndex = at;
+    const frag = fragment.exec(code);
+    if (frag) {
+      if (!frag[1] && top.code) frames.push({ code: false, jsx: true, name: "", depth: 1 });
+      else if (!frag[1] && top.jsx && top.name === "") top.depth++;
+      else if (frag[1] && top.jsx && top.name === "" && --top.depth === 0) frames.pop();
+      return fragment.lastIndex;
+    }
+    tagName.lastIndex = at;
+    const tag = tagName.exec(code);
+    if (!tag) return -1;
+    const [whole, closing, name] = tag;
+    if (closing) {
+      const end = code.indexOf(">", at);
+      if (end === -1) return -1;
+      openers.delete(name);
+      if (top.jsx && top.name === name && --top.depth === 0) frames.pop();
+      return end + 1;
+    }
+    const attributesFrom = at + whole.length;
+    if (top.code && /^\s+extends\b/.test(code.slice(attributesFrom, attributesFrom + 40))) return -1;
+    const expressions = [];
+    const end = budgetedTagEnd(code, attributesFrom, budget, (open, close) => expressions.push([open, close]));
+    if (end === -1 || hasUnexpectedOpenAngle(code, attributesFrom, end, expressions)) return -1;
+    if (nesting < 200) for (const [open, close] of expressions) walk(open, close, { code: true, braces: 0 }, nesting + 1);
+    if (/\/\s*$/.test(code.slice(attributesFrom, end))) return end + 1;
+    if (/^(?:script|style)$/i.test(name)) {
+      const rawEnd = new RegExp(`</${name}\\s*>`, "ig");
+      rawEnd.lastIndex = end + 1;
+      const close = rawEnd.exec(code);
+      budget.spent += (close ? close.index : code.length) - end;
+      if (top.code) frames.push({ code: false, jsx: true, name, depth: 1 });
+      return close ? close.index : code.length;
+    }
+    if (top.code) frames.push({ code: false, jsx: true, name, depth: 1 });
+    else if (top.jsx && top.name === name) top.depth++;
+    if (ARROW_LABEL_TAGS.includes(name)) {
+      openers.set(name, end);
+    } else if (name === "span") {
+      afterSpan.lastIndex = end + 1;
+      const arrowSpan = afterSpan.exec(code);
+      const open = arrowSpan ? openers.get(arrowSpan[1]) : undefined;
+      if (open !== undefined) {
+        const label = code.slice(open + 1, at);
+        budget.spent += label.length;
+        const letter = shownText(label, budget).search(/\p{L}/u);
+        if (letter !== -1) hits.push(open + 1 + letter);
+      }
+    }
+    return end + 1;
+  }
+
+  function walk(from, to, first, nesting) {
+    const frames = [first];
+    let i = from;
+    while (i < to && budget.spent <= SCAN_BUDGET) {
+      const top = frames[frames.length - 1];
+      if (top.code) {
+        const skipped = skipExpressionLiteral(code, i, to);
+        if (skipped !== i) {
+          budget.spent += skipped - i;
+          i = skipped;
+          continue;
+        }
+        const c = code[i];
+        if (c === "/" && regexInExpression(code, i)) {
+          const end = Math.min(skipRegex(code, i), to);
+          budget.spent += end - i;
+          i = end;
+          continue;
+        }
+        if (jsx && c === "<" && /[A-Za-z>]/.test(code[i + 1] ?? "") && jsxCanStart(code, i)) {
+          const after = readTag(i, frames, nesting);
+          if (after !== -1) {
+            budget.spent += after - i;
+            i = after;
+            continue;
+          }
+        } else if (c === "{") {
+          top.braces++;
+        } else if (c === "}") {
+          if (top.braces > 0) top.braces--;
+          else if (frames.length > 1) frames.pop();
+        }
+        budget.spent++;
+        i++;
+        continue;
+      }
+      markupStop.lastIndex = i;
+      const stop = markupStop.exec(code);
+      if (!stop || stop.index >= to) break;
+      budget.spent += stop.index - i;
+      i = stop.index;
+      if (code[i] === "{") {
+        // A JSX child brace is code that may hold JSX. A template brace ({{ x }}, {#if a},
+        // {/if}) holds none, so the walk goes on after its "}", or after the "{" alone
+        // when it never closes.
+        if (top.jsx) {
+          frames.push({ code: true, braces: 0 });
+          i++;
+        } else {
+          const close = closes(i);
+          i = close === -1 ? i + 1 : close + 1;
+        }
+        continue;
+      }
+      const after = readTag(i, frames, nesting);
+      if (after === -1) {
+        i++;
+      } else {
+        budget.spent += after - i;
+        i = after;
+      }
+    }
+  }
+
+  walk(0, code.length, stack === "js" ? { code: true, braces: 0 } : { code: false, jsx: false }, 0);
+  return hits;
 }
 
 // One attribute of an opening tag: its name, then a "double", 'single', {"literal"},
@@ -6471,7 +6648,7 @@ const rules = [
     stacks: ["js", "web"],
     message: "Meta joined with middle dots, or an arrow glued to the end of a link or button label.",
     fix: "Put each piece of meta on its own line, in its own column, or after a label. Let the label say where it goes, without the arrow.",
-    find({ code }) {
+    find({ code, stack, file }) {
       const hits = [];
       const dot = "(?:[\\u00b7\\u2022]|&middot;|&#183;|&#xb7;|&bull;|&#8226;)";
       const piece = "[^<>\"'`{}\\n\\u00b7\\u2022&]{1,40}";
@@ -6479,51 +6656,7 @@ const rules = [
       const arrow = "(?:\\u2192|->|&rarr;|&#8594;|&#x2192;|\\u00bb|&raquo;|\\u2197|&nearr;)";
       for (const m of matches(new RegExp(`\\p{L}[^<>{}\\n]{0,60}?\\s${arrow}\\s*</(?:a|Link|NuxtLink|RouterLink|router-link|button|Button)\\s*>`, "u"), code)) hits.push(m.index);
       // The arrow alone in its own span after the label, like Tailwind UI's (issue #1027).
-      // The label is whatever the enclosing link or button shows before the span, so it
-      // may be in its own element; text only a screen reader gets does not count.
-      const closers = new Set(["a", "Link", "NuxtLink", "RouterLink", "router-link", "button", "Button"]);
-      const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</(${[...closers].join("|")})\\s*>`, "uy");
-      // One forward walk over the tags. Each is read with tagEnd, so markup inside an
-      // attribute value (title="<a>", onClick={() => go()}) stays part of its tag, and a
-      // string child such as {"<a>"} is skipped; the walks are charged to SCAN_BUDGET.
-      // openers holds, per name, the end of the latest opening tag not closed yet.
-      const openers = new Map();
-      const budget = { spent: 0 };
-      const next = /[<{]/g;
-      const tagName = /<(\/?)([A-Za-z][\w.:-]*)/y;
-      const stringChild = /\{\s*(["'`])(?:\\.|(?!\1)[^\\\n]){0,200}\1\s*\}/y;
-      for (let hit; budget.spent <= SCAN_BUDGET && (hit = next.exec(code)); ) {
-        const at = hit.index;
-        if (code[at] === "{") {
-          stringChild.lastIndex = at;
-          if (stringChild.test(code)) next.lastIndex = stringChild.lastIndex;
-          continue;
-        }
-        tagName.lastIndex = at;
-        const tag = tagName.exec(code);
-        if (!tag) continue;
-        const end = budgetedTagEnd(code, at + 1, budget);
-        if (end === -1) break;
-        next.lastIndex = end + 1;
-        const [, closing, name] = tag;
-        if (closing) {
-          openers.delete(name);
-          continue;
-        }
-        if (closers.has(name)) {
-          if (code[end - 1] !== "/") openers.set(name, end);
-          continue;
-        }
-        if (name !== "span") continue;
-        afterSpan.lastIndex = end + 1;
-        const arrowSpan = afterSpan.exec(code);
-        const open = arrowSpan ? openers.get(arrowSpan[1]) : undefined;
-        if (open === undefined) continue;
-        const label = code.slice(open + 1, at);
-        budget.spent += label.length;
-        const letter = shownText(label, budget).search(/\p{L}/u);
-        if (letter !== -1) hits.push(open + 1 + letter);
-      }
+      hits.push(...trailingArrowSpans(code, stack, file, arrow));
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);
       return hits;
     },
