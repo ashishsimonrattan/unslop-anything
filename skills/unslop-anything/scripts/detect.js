@@ -684,8 +684,13 @@ function shownText(html) {
         }
       } else if (name && !/\/\s*>$/.test(tag) && !VOID_TAG.test(name[1])) {
         open.push(name[1]);
-        const cls = /(?:^|\s)(?:class|className)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*["'`]([^"'`]*)["'`]\s*\})/.exec(tag.slice(name[0].length));
-        if (hiddenDepth === -1 && cls && HIDDEN_CLASS.test(cls[1] ?? cls[2] ?? cls[3])) hiddenDepth = open.length;
+        if (hiddenDepth === -1) {
+          for (const a of tag.slice(name[0].length, -1).matchAll(TAG_ATTRIBUTE)) {
+            if (a[1] !== "class" && a[1] !== "className") continue;
+            if (HIDDEN_CLASS.test(a[2] ?? a[3] ?? a[5] ?? a[6] ?? "")) hiddenDepth = open.length;
+            break;
+          }
+        }
       }
       out += " ".repeat(tag.length);
       i = end + 1;
@@ -701,6 +706,11 @@ function shownText(html) {
   return out;
 }
 
+// One attribute of an opening tag: its name, then a "double", 'single', {"literal"},
+// {expression} or unquoted value. Walk a tag with it so a class="..." inside another
+// attribute's value or a JSX expression is not read as the element's own.
+const TAG_ATTRIBUTE = /([^\s=/>{}]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*(["'`])([^"'`]*)\4\s*\}|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|([^\s>]+)))?/g;
+
 // An element whose class string makes it a card: Bootstrap's "card", or Tailwind's
 // rounded + border (or ring-1) + shadow (or bg-card). Variants such as hover: are ignored.
 function isClassCard(name, attributes) {
@@ -708,7 +718,7 @@ function isClassCard(name, attributes) {
   // Walk the attributes one by one, so a class="card" inside another attribute's value or a
   // JSX expression is not read as this element's class.
   let value;
-  for (const m of attributes.matchAll(/([^\s=/>{}]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*(["'`])([^"'`]*)\4\s*\}|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|[^\s>]+))?/g)) {
+  for (const m of attributes.matchAll(TAG_ATTRIBUTE)) {
     if (m[1] === "class" || m[1] === "className") {
       value = m[2] ?? m[3] ?? m[5];
       break;
@@ -6439,9 +6449,22 @@ const rules = [
       // The label is whatever the enclosing link or button shows before the span, so it
       // may be in its own element; text only a screen reader gets does not count.
       const closer = "(a|Link|NuxtLink|RouterLink|router-link|button|Button)";
+      // The arrow spans come in order, so one forward cursor per tag name finds the last
+      // opening tag before each without rescanning the file.
+      const openers = new Map();
       for (const m of matches(new RegExp(`<span\\b[^<>]*>\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "u"), code)) {
-        let open = -1;
-        for (const o of matches(new RegExp(`<${m[1]}(?=[\\s/>])`), code.slice(0, m.index))) open = o.index;
+        let cursor = openers.get(m[1]);
+        if (!cursor) openers.set(m[1], (cursor = { re: new RegExp(`<${m[1]}(?=[\\s/>])`, "g"), last: -1, next: null }));
+        for (;;) {
+          if (cursor.next === null) {
+            const o = cursor.re.exec(code);
+            cursor.next = o ? o.index : Infinity;
+          }
+          if (cursor.next >= m.index) break;
+          cursor.last = cursor.next;
+          cursor.next = null;
+        }
+        const open = cursor.last;
         if (open === -1) continue;
         const end = tagEnd(code, open + 1);
         if (end === -1 || end >= m.index) continue;

@@ -80,6 +80,8 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     ['<a href="/docs"><span class="not-sr-only">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
     ['<a href="/docs"><span data-note="sr-only">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
     ['<a href="/docs">Docs<span class="sr-only"> for the API</span> <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A class-like string in another attribute's value is not the element's class.
+    ['<a href="/docs"><span title="Example class=\'sr-only\'">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
   ];
   for (const [src, file, line] of flagged) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
@@ -91,6 +93,7 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     // Text only a screen reader gets is not a visible label either.
     '<a href="/next"><span class="sr-only">Next page</span><span aria-hidden="true">→</span></a>\n',
     '<a href="/next"><span className="sr-only">Next <b>page</b></span><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next"><span class=sr-only>Next page</span><span aria-hidden="true">→</span></a>\n',
     // Label text of an earlier link on the same line belongs to that link.
     '<a href="/docs">Docs</a> <a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a>\n',
     '<p>Next <a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a></p>\n',
