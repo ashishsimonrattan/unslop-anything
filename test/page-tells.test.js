@@ -120,6 +120,9 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     '<a href="/next">&raquo;&mdash;<span aria-hidden="true">→</span></a>\n',
     // A stray closing tag does not borrow the label of a link that already closed.
     '<a href="/docs">Docs</a>\n<span aria-hidden="true">→</span></a>\n',
+    // Markup inside an attribute value or a string child is not the opening tag.
+    '<a href="/next" title="<a>Next page"><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next" aria-label="Next page">{"<a>Next"}<span aria-hidden="true">→</span></a>\n',
   ];
   for (const src of quiet) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, "a.html"), [], src);

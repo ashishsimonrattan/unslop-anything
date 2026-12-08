@@ -679,9 +679,8 @@ const LETTER_REFERENCE = new RegExp(
 // {expressions}, and elements a screen reader alone reads (a sr-only or visually-hidden
 // class token) with everything inside them, become spaces; a character reference keeps
 // a letter only if it stands for one (issue #1027). With a budget, the tag walks are
-// charged to it, and past SCAN_BUDGET the rest of the fragment reads as blank. A closing
-// tag that matches no element opened in the fragment is added to `unmatched`, if given.
-function shownText(html, budget, unmatched) {
+// charged to it, and past SCAN_BUDGET the rest of the fragment reads as blank.
+function shownText(html, budget) {
   let out = "";
   const open = [];
   let hiddenDepth = -1;
@@ -703,8 +702,6 @@ function shownText(html, budget, unmatched) {
         if (at !== -1) {
           open.length = at;
           if (hiddenDepth > at) hiddenDepth = -1;
-        } else if (unmatched) {
-          unmatched.add(name[1]);
         }
       } else if (name && !/\/\s*>$/.test(tag) && !VOID_TAG.test(name[1])) {
         open.push(name[1]);
@@ -6484,45 +6481,48 @@ const rules = [
       // The arrow alone in its own span after the label, like Tailwind UI's (issue #1027).
       // The label is whatever the enclosing link or button shows before the span, so it
       // may be in its own element; text only a screen reader gets does not count.
-      const closer = "(a|Link|NuxtLink|RouterLink|router-link|button|Button)";
-      // The arrow spans come in order, so one forward cursor per tag name finds the last
-      // opening tag before each without rescanning the file.
+      const closers = new Set(["a", "Link", "NuxtLink", "RouterLink", "router-link", "button", "Button"]);
+      const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</(${[...closers].join("|")})\\s*>`, "uy");
+      // One forward walk over the tags. Each is read with tagEnd, so markup inside an
+      // attribute value (title="<a>", onClick={() => go()}) stays part of its tag, and a
+      // string child such as {"<a>"} is skipped; the walks are charged to SCAN_BUDGET.
+      // openers holds, per name, the end of the latest opening tag not closed yet.
       const openers = new Map();
-      // tagEnd reads the span's opening tag, so a > in its attributes (onClick={() => go()},
-      // title="a > b") does not end it early. The walks are charged to SCAN_BUDGET.
-      const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "uy");
       const budget = { spent: 0 };
-      for (const span of matches(/<span(?=[\s/>])/, code)) {
-        if (budget.spent > SCAN_BUDGET) break;
-        const spanEnd = budgetedTagEnd(code, span.index + 1, budget);
-        if (spanEnd === -1) continue;
-        afterSpan.lastIndex = spanEnd + 1;
-        const m = afterSpan.exec(code);
-        if (!m) continue;
-        let cursor = openers.get(m[1]);
-        if (!cursor) openers.set(m[1], (cursor = { re: new RegExp(`<${m[1]}(?=[\\s/>])`, "g"), last: -1, next: null }));
-        for (;;) {
-          if (cursor.next === null) {
-            const o = cursor.re.exec(code);
-            cursor.next = o ? o.index : Infinity;
-          }
-          if (cursor.next >= span.index) break;
-          cursor.last = cursor.next;
-          cursor.next = null;
+      const next = /[<{]/g;
+      const tagName = /<(\/?)([A-Za-z][\w.:-]*)/y;
+      const stringChild = /\{\s*(["'`])(?:\\.|(?!\1)[^\\\n]){0,200}\1\s*\}/y;
+      for (let hit; budget.spent <= SCAN_BUDGET && (hit = next.exec(code)); ) {
+        const at = hit.index;
+        if (code[at] === "{") {
+          stringChild.lastIndex = at;
+          if (stringChild.test(code)) next.lastIndex = stringChild.lastIndex;
+          continue;
         }
-        const open = cursor.last;
-        if (open === -1) continue;
-        // The closing tag after the span closes this opener; a later span needs its own.
-        cursor.last = -1;
-        const end = budgetedTagEnd(code, open + 1, budget);
-        if (end === -1 || end >= span.index) continue;
-        const label = code.slice(end + 1, span.index);
+        tagName.lastIndex = at;
+        const tag = tagName.exec(code);
+        if (!tag) continue;
+        const end = budgetedTagEnd(code, at + 1, budget);
+        if (end === -1) break;
+        next.lastIndex = end + 1;
+        const [, closing, name] = tag;
+        if (closing) {
+          openers.delete(name);
+          continue;
+        }
+        if (closers.has(name)) {
+          if (code[end - 1] !== "/") openers.set(name, end);
+          continue;
+        }
+        if (name !== "span") continue;
+        afterSpan.lastIndex = end + 1;
+        const arrowSpan = afterSpan.exec(code);
+        const open = arrowSpan ? openers.get(arrowSpan[1]) : undefined;
+        if (open === undefined) continue;
+        const label = code.slice(open + 1, at);
         budget.spent += label.length;
-        // A closing tag of the same name outside attribute values and expressions means
-        // that element ended before the span.
-        const unmatched = new Set();
-        const at = shownText(label, budget, unmatched).search(/\p{L}/u);
-        if (at !== -1 && !unmatched.has(m[1])) hits.push(end + 1 + at);
+        const letter = shownText(label, budget).search(/\p{L}/u);
+        if (letter !== -1) hits.push(open + 1 + letter);
       }
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);
       return hits;
