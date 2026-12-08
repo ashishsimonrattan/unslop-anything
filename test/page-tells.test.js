@@ -86,6 +86,8 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     ['<a href="/docs">Read docs <span onClick={() => go()}>→</span></a>\n', "Hero.tsx", 1],
     ['<a href="/docs">Read docs <span title="a > b">→</span></a>\n', "a.html", 1],
     ['<Link href="/docs">Read docs{" "}<span aria-hidden="true">→</span></Link>\n', "Hero.tsx", 1],
+    // Character references count by the character they stand for.
+    ['<a href="/cafe">&Eacute;&#233; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
   ];
   for (const [src, file, line] of flagged) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
@@ -104,6 +106,12 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     // A span holding more than the arrow, or an arrow in the middle of a sentence.
     '<a href="/docs">Docs <span class="badge">New</span></a>\n',
     "<p>Lisbon <span>→</span> Porto in three hours</p>\n",
+    // Only whitespace, written as a character reference, before the arrow.
+    '<a href="/next">&nbsp;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&#x20;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&#160;<span aria-hidden="true">→</span></a>\n',
+    // A stray closing tag does not borrow the label of a link that already closed.
+    '<a href="/docs">Docs</a>\n<span aria-hidden="true">→</span></a>\n',
   ];
   for (const src of quiet) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, "a.html"), [], src);

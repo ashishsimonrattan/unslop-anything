@@ -659,17 +659,26 @@ function tagEnd(text, from, onExpression) {
 
 const HIDDEN_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden)(?=\s|$)/;
 const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
+const CHARACTER_REFERENCE = /&(?:#(\d{1,7})|#[xX]([\da-fA-F]{1,6})|([A-Za-z][A-Za-z\d]*));/y;
+// Named references that stand for a letter: &eacute;, &Ccedil;, &szlig;, &oslash;, ...
+const LETTER_REFERENCE = /^(?:[A-Za-z](?:acute|grave|circ|uml|tilde|ring|cedil|slash|caron)|[A-Za-z]{2}lig|szlig|eth|ETH|thorn|THORN)$/;
 
 // The text of a markup fragment as it shows on screen, at the same offsets: tags,
 // {expressions}, and elements a screen reader alone reads (a sr-only or visually-hidden
-// class token) with everything inside them, become spaces (issue #1027).
-function shownText(html) {
+// class token) with everything inside them, become spaces; a character reference keeps
+// a letter only if it stands for one (issue #1027). With a budget, the tag walks are
+// charged to it, and past SCAN_BUDGET the rest of the fragment reads as blank.
+function shownText(html, budget) {
   let out = "";
   const open = [];
   let hiddenDepth = -1;
   for (let i = 0; i < html.length; ) {
+    if (budget && budget.spent > SCAN_BUDGET) {
+      out += " ".repeat(html.length - i);
+      break;
+    }
     if (html[i] === "<" && /[A-Za-z/]/.test(html[i + 1] || "")) {
-      const end = tagEnd(html, i + 1);
+      const end = budget ? budgetedTagEnd(html, i + 1, budget) : tagEnd(html, i + 1);
       if (end === -1) {
         out += " ".repeat(html.length - i);
         break;
@@ -699,6 +708,18 @@ function shownText(html) {
       out += " ".repeat(end - i);
       i = end;
     } else {
+      CHARACTER_REFERENCE.lastIndex = i;
+      const ref = html[i] === "&" ? CHARACTER_REFERENCE.exec(html) : null;
+      if (ref) {
+        const [whole, decimal, hex, name] = ref;
+        const point = decimal ? Number(decimal) : hex ? parseInt(hex, 16) : -1;
+        const letter = name
+          ? LETTER_REFERENCE.test(name)
+          : point <= 0x10ffff && /\p{L}/u.test(String.fromCodePoint(point));
+        out += (hiddenDepth === -1 && letter ? "x" : " ") + " ".repeat(whole.length - 1);
+        i += whole.length;
+        continue;
+      }
       out += hiddenDepth === -1 ? html[i] : " ";
       i++;
     }
@@ -6453,10 +6474,12 @@ const rules = [
       // opening tag before each without rescanning the file.
       const openers = new Map();
       // tagEnd reads the span's opening tag, so a > in its attributes (onClick={() => go()},
-      // title="a > b") does not end it early.
+      // title="a > b") does not end it early. The walks are charged to SCAN_BUDGET.
       const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "uy");
+      const budget = { spent: 0 };
       for (const span of matches(/<span(?=[\s/>])/, code)) {
-        const spanEnd = tagEnd(code, span.index + 1);
+        if (budget.spent > SCAN_BUDGET) break;
+        const spanEnd = budgetedTagEnd(code, span.index + 1, budget);
         if (spanEnd === -1) continue;
         afterSpan.lastIndex = spanEnd + 1;
         const m = afterSpan.exec(code);
@@ -6476,9 +6499,13 @@ const rules = [
         if (open === -1) continue;
         // The closing tag after the span closes this opener; a later span needs its own.
         cursor.last = -1;
-        const end = tagEnd(code, open + 1);
+        const end = budgetedTagEnd(code, open + 1, budget);
         if (end === -1 || end >= span.index) continue;
-        const at = shownText(code.slice(end + 1, span.index)).search(/\p{L}/u);
+        const label = code.slice(end + 1, span.index);
+        budget.spent += label.length;
+        // A closing tag in between means that element ended before the span.
+        if (new RegExp(`</${m[1]}\\s*>`).test(label)) continue;
+        const at = shownText(label, budget).search(/\p{L}/u);
         if (at !== -1) hits.push(end + 1 + at);
       }
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);
