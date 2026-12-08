@@ -50,6 +50,37 @@ test("accent-word flags one colored, italic or highlighted phrase inside a headi
   assert.deepStrictEqual(linesFor("accent-word", '<h4>Ship <span class="text-indigo-600">faster</span></h4>\n', "a.html"), []);
 });
 
+test("accent-word reads a Tailwind arbitrary color that is not hex (issue #1028)", () => {
+  const heading = (cls) => `<h1>Ship <span className="${cls}">faster</span> today</h1>\n`;
+  for (const cls of [
+    "text-[#6366f1]",
+    "text-[hsl(var(--primary))]",
+    "text-[hsla(240,5%,10%,0.8)]",
+    "text-[rgb(99,102,241)]",
+    "text-[rgba(99,102,241,0.9)]",
+    "text-[oklch(0.62_0.19_275)]",
+    "text-[color-mix(in_oklch,var(--brand),white)]",
+    "text-[color:var(--brand)]",
+    "text-[var(--brand)]",
+    "text-(--color-brand)",
+    "text-(color:--brand)",
+    "md:text-[hsl(var(--primary))]",
+    "font-bold text-[rgb(99,102,241)]/80",
+  ]) {
+    assert.deepStrictEqual(linesFor("accent-word", heading(cls), "Hero.tsx"), [1], cls);
+  }
+  // Sizes and other non-color values set nothing apart.
+  for (const cls of [
+    "text-[2rem]",
+    "text-[clamp(2rem,5vw,4rem)]",
+    "text-[length:var(--size)]",
+    "text-(length:--size)",
+    "text-[calc(1rem+2px)]",
+  ]) {
+    assert.deepStrictEqual(linesFor("accent-word", heading(cls), "Hero.tsx"), [], cls);
+  }
+});
+
 test("template-punctuation flags meta joined by middle dots and arrows glued to a label", () => {
   assert.deepStrictEqual(linesFor("template-punctuation", '<p class="meta">Design · Engineering · Product</p>\n', "a.html"), [1]);
   assert.deepStrictEqual(linesFor("template-punctuation", "<p>5 min &middot; 70k reads &middot; Tuesday</p>\n", "a.html"), [1]);
