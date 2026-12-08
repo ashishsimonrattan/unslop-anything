@@ -72,6 +72,9 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     ['<NuxtLink to="/pricing">See pricing <span aria-hidden="true">&rarr;</span></NuxtLink>\n', "Hero.vue", 1],
     ['<RouterLink to="/pricing">See pricing <span aria-hidden="true">→</span></RouterLink>\n', "Hero.vue", 1],
     ['<Button onClick={go}>\n  Get started\n  <span aria-hidden="true">→</span>\n</Button>\n', "Hero.tsx", 2],
+    // The label in its own element, or with markup inside it.
+    ['<a href="/docs"><span>Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/docs">Read <strong>the docs</strong> <span aria-hidden="true">→</span></a>\n', "a.html", 1],
   ];
   for (const [src, file, line] of flagged) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
@@ -80,6 +83,11 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     // An icon-only link has no label to glue the arrow to.
     '<a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a>\n',
     '<a href="/next" aria-label="Next page">\n  <span aria-hidden="true">→</span>\n</a>\n',
+    // Text only a screen reader gets is not a visible label either.
+    '<a href="/next"><span class="sr-only">Next page</span><span aria-hidden="true">→</span></a>\n',
+    // Label text of an earlier link on the same line belongs to that link.
+    '<a href="/docs">Docs</a> <a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a>\n',
+    '<p>Next <a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a></p>\n',
     // A span holding more than the arrow, or an arrow in the middle of a sentence.
     '<a href="/docs">Docs <span class="badge">New</span></a>\n',
     "<p>Lisbon <span>→</span> Porto in three hours</p>\n",

@@ -6392,7 +6392,24 @@ const rules = [
       const arrow = "(?:\\u2192|->|&rarr;|&#8594;|&#x2192;|\\u00bb|&raquo;|\\u2197|&nearr;)";
       for (const m of matches(new RegExp(`\\p{L}[^<>{}\\n]{0,60}?\\s${arrow}\\s*</(?:a|Link|NuxtLink|RouterLink|router-link|button|Button)\\s*>`, "u"), code)) hits.push(m.index);
       // The arrow alone in its own span after the label, like Tailwind UI's (issue #1027).
-      for (const m of matches(new RegExp(`\\p{L}[^<>{}\\n]{0,60}?\\s*<span\\b[^<>]*>\\s*${arrow}\\s*</span\\s*>\\s*</(?:a|Link|NuxtLink|RouterLink|router-link|button|Button)\\s*>`, "u"), code)) hits.push(m.index);
+      // The label is whatever the enclosing link or button shows before the span, so it
+      // may be in its own element; text only a screen reader gets does not count.
+      const closer = "(a|Link|NuxtLink|RouterLink|router-link|button|Button)";
+      for (const m of matches(new RegExp(`<span\\b[^<>]*>\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "u"), code)) {
+        const from = Math.max(0, m.index - 400);
+        let open = -1;
+        for (const o of matches(new RegExp(`<${m[1]}(?=[\\s/>])`), code.slice(from, m.index))) open = from + o.index;
+        if (open === -1) continue;
+        const end = tagEnd(code, open + 1);
+        if (end === -1 || end >= m.index) continue;
+        const blank = (s) => " ".repeat(s.length);
+        const label = code
+          .slice(end + 1, m.index)
+          .replace(/<(span|div|p)\b[^<>]*\b(?:sr-only|visually-hidden|visuallyhidden)\b[^<>]*>[^<>]*<\/\1\s*>/g, blank)
+          .replace(/<[^<>]*>|\{[^{}]*\}/g, blank);
+        const at = label.search(/\p{L}/u);
+        if (at !== -1) hits.push(end + 1 + at);
+      }
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);
       return hits;
     },
