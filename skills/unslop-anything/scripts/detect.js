@@ -6452,7 +6452,15 @@ const rules = [
       // The arrow spans come in order, so one forward cursor per tag name finds the last
       // opening tag before each without rescanning the file.
       const openers = new Map();
-      for (const m of matches(new RegExp(`<span\\b[^<>]*>\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "u"), code)) {
+      // tagEnd reads the span's opening tag, so a > in its attributes (onClick={() => go()},
+      // title="a > b") does not end it early.
+      const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "uy");
+      for (const span of matches(/<span(?=[\s/>])/, code)) {
+        const spanEnd = tagEnd(code, span.index + 1);
+        if (spanEnd === -1) continue;
+        afterSpan.lastIndex = spanEnd + 1;
+        const m = afterSpan.exec(code);
+        if (!m) continue;
         let cursor = openers.get(m[1]);
         if (!cursor) openers.set(m[1], (cursor = { re: new RegExp(`<${m[1]}(?=[\\s/>])`, "g"), last: -1, next: null }));
         for (;;) {
@@ -6460,15 +6468,17 @@ const rules = [
             const o = cursor.re.exec(code);
             cursor.next = o ? o.index : Infinity;
           }
-          if (cursor.next >= m.index) break;
+          if (cursor.next >= span.index) break;
           cursor.last = cursor.next;
           cursor.next = null;
         }
         const open = cursor.last;
         if (open === -1) continue;
+        // The closing tag after the span closes this opener; a later span needs its own.
+        cursor.last = -1;
         const end = tagEnd(code, open + 1);
-        if (end === -1 || end >= m.index) continue;
-        const at = shownText(code.slice(end + 1, m.index)).search(/\p{L}/u);
+        if (end === -1 || end >= span.index) continue;
+        const at = shownText(code.slice(end + 1, span.index)).search(/\p{L}/u);
         if (at !== -1) hits.push(end + 1 + at);
       }
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);

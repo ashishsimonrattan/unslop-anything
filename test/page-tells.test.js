@@ -82,6 +82,10 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     ['<a href="/docs">Docs<span class="sr-only"> for the API</span> <span aria-hidden="true">→</span></a>\n', "a.html", 1],
     // A class-like string in another attribute's value is not the element's class.
     ['<a href="/docs"><span title="Example class=\'sr-only\'">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A ">" inside the arrow span's own attributes does not end its opening tag.
+    ['<a href="/docs">Read docs <span onClick={() => go()}>→</span></a>\n', "Hero.tsx", 1],
+    ['<a href="/docs">Read docs <span title="a > b">→</span></a>\n', "a.html", 1],
+    ['<Link href="/docs">Read docs{" "}<span aria-hidden="true">→</span></Link>\n', "Hero.tsx", 1],
   ];
   for (const [src, file, line] of flagged) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
@@ -104,6 +108,9 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
   for (const src of quiet) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, "a.html"), [], src);
   }
+  // A closing tag with no opener of its own does not borrow an earlier link's label.
+  const stray = '<a href="/docs">Docs <span aria-hidden="true">→</span></a>\n<span aria-hidden="true">→</span></a>\n';
+  assert.deepStrictEqual(linesFor("template-punctuation", stray, "a.html"), [1]);
 });
 
 test("placeholder-content reads the random avatar services", () => {
