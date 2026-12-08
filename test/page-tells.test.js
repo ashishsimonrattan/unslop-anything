@@ -146,6 +146,8 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     "/* <a href=\"/docs\">Docs <span>→</span></a> */\n",
     // A generic arrow function's type parameters are not a tag.
     "const id = <T extends unknown>(x: T) => x;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+    // A property named default before "<" is a comparison, not export default.
+    "const small = obj.default<a && b>0;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
   ]) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, "Hero.tsx"), [], src);
   }

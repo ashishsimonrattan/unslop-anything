@@ -876,7 +876,7 @@ function trailingArrowSpans(code, stack, file, arrow) {
           continue;
         }
         if (jsx && c === "<" && /[A-Za-z>]/.test(code[i + 1] ?? "") &&
-            (jsxCanStart(code, i) || /\bdefault\s*$/.test(code.slice(Math.max(0, i - 20), i)))) {
+            (jsxCanStart(code, i) || /(?<![.\w$])export\s+default\s*$/.test(code.slice(Math.max(0, i - 40), i)))) {
           const after = readTag(i, frames, nesting);
           if (after !== -1) {
             budget.spent += after - i;
