@@ -168,6 +168,11 @@ test("template-punctuation reads an arrow in its own span at the end of a label 
     [`{#await p}\n<p>..</p>\n{:then v}\n<p>{v}</p>\n{/await}\n<a href="/">Read more ${S}</a>\n`, "a.svelte", [6]],
     [`{#if a}<b>x</b>{/if}<a href="/x">Learn more ${S}</a>\n`, "a.svelte", [1]],
     [`{{#each xs}}\n<a href="{{url}}">Read more ${S}</a>\n{{/each}}\n<a href="/">Docs ${S}</a>\n`, "a.hbs", [2, 4]],
+    // An Astro expression holds markup; JSX after export default is an element; a link
+    // in an attribute expression does not close the link around it.
+    [`{true && <a href="/docs">Docs ${S}</a>}\n`, "Hero.astro", [1]],
+    [`export default <a href="/docs">Docs ${S}</a>;\n`, "Hero.tsx", [1]],
+    [`const C = () => <a href="/docs">Docs <Wrapper content={<a href="/other">Other</a>} />${S}</a>;\n`, "Hero.tsx", [1]],
   ]) {
     assert.deepStrictEqual(linesFor("template-punctuation", src, file), lines, src);
   }

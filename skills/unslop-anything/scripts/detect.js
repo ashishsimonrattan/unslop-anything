@@ -757,6 +757,7 @@ const ARROW_LABEL_TAGS = ["a", "Link", "NuxtLink", "RouterLink", "router-link", 
 // yet closed. The walk is charged to SCAN_BUDGET.
 function trailingArrowSpans(code, stack, file, arrow) {
   const jsx = !/\.[cm]?ts$/i.test(file);
+  const astro = /\.astro$/i.test(file);
   const afterSpan = new RegExp(`\\s*${arrow}\\s*</span\\s*>\\s*</(${ARROW_LABEL_TAGS.join("|")})\\s*>`, "uy");
   const tagName = /<(\/?)([A-Za-z][\w:.-]*)(?=[\s/>])/y;
   const fragment = /<(\/?)>/y;
@@ -820,7 +821,14 @@ function trailingArrowSpans(code, stack, file, arrow) {
     const expressions = [];
     const end = budgetedTagEnd(code, attributesFrom, budget, (open, close) => expressions.push([open, close]));
     if (end === -1 || hasUnexpectedOpenAngle(code, attributesFrom, end, expressions)) return -1;
-    if (nesting < 200) for (const [open, close] of expressions) walk(open, close, { code: true, braces: 0 }, nesting + 1);
+    if (nesting < 200) {
+      // An attribute expression has its own links; they must not replace or close the
+      // openers around this tag.
+      const outer = new Map(openers);
+      for (const [open, close] of expressions) walk(open, close, { code: true, braces: 0 }, nesting + 1);
+      openers.clear();
+      for (const [key, value] of outer) openers.set(key, value);
+    }
     if (/\/\s*$/.test(code.slice(attributesFrom, end))) return end + 1;
     if (/^(?:script|style)$/i.test(name)) {
       const rawEnd = new RegExp(`</${name}\\s*>`, "ig");
@@ -867,7 +875,8 @@ function trailingArrowSpans(code, stack, file, arrow) {
           i = end;
           continue;
         }
-        if (jsx && c === "<" && /[A-Za-z>]/.test(code[i + 1] ?? "") && jsxCanStart(code, i)) {
+        if (jsx && c === "<" && /[A-Za-z>]/.test(code[i + 1] ?? "") &&
+            (jsxCanStart(code, i) || /\bdefault\s*$/.test(code.slice(Math.max(0, i - 20), i)))) {
           const after = readTag(i, frames, nesting);
           if (after !== -1) {
             budget.spent += after - i;
@@ -890,14 +899,14 @@ function trailingArrowSpans(code, stack, file, arrow) {
       budget.spent += stop.index - i;
       i = stop.index;
       if (code[i] === "{") {
-        // A JSX child brace is code that may hold JSX. A template brace ({{ x }}, {#if a},
-        // {/if}) holds none, so the walk goes on after its "}", or after the "{" alone
-        // when it never closes.
-        if (top.jsx) {
+        // A JSX child brace, or an Astro expression, is code that may hold markup. Other
+        // template braces ({{ x }}, {#if a}, {/if}) hold none, so the walk goes on after
+        // their "}", or after the "{" alone when it never closes.
+        const close = top.jsx ? 0 : closes(i);
+        if (top.jsx || (astro && close !== -1)) {
           frames.push({ code: true, braces: 0 });
           i++;
         } else {
-          const close = closes(i);
           i = close === -1 ? i + 1 : close + 1;
         }
         continue;
