@@ -657,6 +657,50 @@ function tagEnd(text, from, onExpression) {
   return end === -1 ? text.indexOf(">", from) : end;
 }
 
+const HIDDEN_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden)(?=\s|$)/;
+const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
+
+// The text of a markup fragment as it shows on screen, at the same offsets: tags,
+// {expressions}, and elements a screen reader alone reads (a sr-only or visually-hidden
+// class token) with everything inside them, become spaces (issue #1027).
+function shownText(html) {
+  let out = "";
+  const open = [];
+  let hiddenDepth = -1;
+  for (let i = 0; i < html.length; ) {
+    if (html[i] === "<" && /[A-Za-z/]/.test(html[i + 1] || "")) {
+      const end = tagEnd(html, i + 1);
+      if (end === -1) {
+        out += " ".repeat(html.length - i);
+        break;
+      }
+      const tag = html.slice(i, end + 1);
+      const name = /^<\/?([A-Za-z][\w.:-]*)/.exec(tag);
+      if (name && tag[1] === "/") {
+        const at = open.lastIndexOf(name[1]);
+        if (at !== -1) {
+          open.length = at;
+          if (hiddenDepth > at) hiddenDepth = -1;
+        }
+      } else if (name && !/\/\s*>$/.test(tag) && !VOID_TAG.test(name[1])) {
+        open.push(name[1]);
+        const cls = /(?:^|\s)(?:class|className)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*["'`]([^"'`]*)["'`]\s*\})/.exec(tag.slice(name[0].length));
+        if (hiddenDepth === -1 && cls && HIDDEN_CLASS.test(cls[1] ?? cls[2] ?? cls[3])) hiddenDepth = open.length;
+      }
+      out += " ".repeat(tag.length);
+      i = end + 1;
+    } else if (html[i] === "{") {
+      const end = closeOf(html, i);
+      out += " ".repeat(end - i);
+      i = end;
+    } else {
+      out += hiddenDepth === -1 ? html[i] : " ";
+      i++;
+    }
+  }
+  return out;
+}
+
 // An element whose class string makes it a card: Bootstrap's "card", or Tailwind's
 // rounded + border (or ring-1) + shadow (or bg-card). Variants such as hover: are ignored.
 function isClassCard(name, attributes) {
@@ -6396,18 +6440,12 @@ const rules = [
       // may be in its own element; text only a screen reader gets does not count.
       const closer = "(a|Link|NuxtLink|RouterLink|router-link|button|Button)";
       for (const m of matches(new RegExp(`<span\\b[^<>]*>\\s*${arrow}\\s*</span\\s*>\\s*</${closer}\\s*>`, "u"), code)) {
-        const from = Math.max(0, m.index - 400);
         let open = -1;
-        for (const o of matches(new RegExp(`<${m[1]}(?=[\\s/>])`), code.slice(from, m.index))) open = from + o.index;
+        for (const o of matches(new RegExp(`<${m[1]}(?=[\\s/>])`), code.slice(0, m.index))) open = o.index;
         if (open === -1) continue;
         const end = tagEnd(code, open + 1);
         if (end === -1 || end >= m.index) continue;
-        const blank = (s) => " ".repeat(s.length);
-        const label = code
-          .slice(end + 1, m.index)
-          .replace(/<(span|div|p)\b[^<>]*\b(?:sr-only|visually-hidden|visuallyhidden)\b[^<>]*>[^<>]*<\/\1\s*>/g, blank)
-          .replace(/<[^<>]*>|\{[^{}]*\}/g, blank);
-        const at = label.search(/\p{L}/u);
+        const at = shownText(code.slice(end + 1, m.index)).search(/\p{L}/u);
         if (at !== -1) hits.push(end + 1 + at);
       }
       for (const m of matches(new RegExp(`["'\`]\\p{L}[^"'\`\\n<>]{0,40}\\s(?:\\u2192|\\u00bb)["'\`]`, "u"), code)) hits.push(m.index);
